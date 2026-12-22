@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">SubSpark</string>
+    <string name="tagline">AI Hinglish Caption Studio</string>
+    <string name="upload_video_cta">Import Video</string>
+    <string name="supported_formats">MP4, MOV, MKV, WEBM</string>
+    <string name="recent_projects">Recent Projects</string>
+    <string name="generate_captions">Generate AI Captions</string>
+    <string name="regenerate_captions">Re-transcribe</string>
+    <string name="export_video">Export Video</string>
+    <string name="export_720p">720p HD</string>
+    <string name="export_1080p">1080p Full HD</string>
+    <string name="save_to_gallery">Save to Gallery</string>
+    <string name="share_video">Share Video</string>
+    <string name="tab_captions">Captions</string>
+    <string name="tab_templates">Templates</string>
+    <string name="tab_style">Style</string>
+    <string name="tab_timeline">Timeline</string>
+    <string name="cd_back">Go back</string>
+    <string name="cd_play">Play video</string>
+    <string name="cd_pause">Pause video</string>
+    <string name="cd_rewind">Rewind 5 seconds</string>
+    <string name="cd_forward">Forward 5 seconds</string>
+    <string name="cd_split_caption">Split caption</string>
+    <string name="cd_merge_caption">Merge with next caption</string>
+    <string name="cd_delete_caption">Delete caption</string>
+    <string name="cd_add_caption">Add caption</string>
+    <string name="cd_export_video">Export captioned video</string>
+</resources>

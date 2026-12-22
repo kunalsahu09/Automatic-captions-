@@ -1,0 +1,6 @@
+{
+  "name": "SubSpark",
+  "description": "AI-powered Hinglish video caption generator, style studio, timeline editor, and video exporter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
