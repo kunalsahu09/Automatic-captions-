@@ -3,7 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.net.Uri
 import android.util.Log
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AudioExtractor
 import com.example.data.CaptionAiRepository
@@ -11,8 +11,9 @@ import com.example.data.CaptionLanguage
 import com.example.data.CaptionSegment
 import com.example.data.CaptionStyle
 import com.example.data.CaptionTemplate
+import com.example.data.CaptionTemplates
+import com.example.data.CloudProjectRepository
 import com.example.data.ExportResolution
-import com.example.data.ProjectRepository
 import com.example.data.SavedProjectSummary
 import com.example.ui.state.EditorTab
 import com.example.ui.state.ExportState
@@ -20,12 +21,14 @@ import com.example.ui.state.StudioScreen
 import com.example.ui.state.StudioUiState
 import com.example.ui.state.TranscriptionState
 import com.example.video.VideoExporter
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -33,29 +36,95 @@ import java.util.UUID
 
 private const val TAG = "StudioViewModel"
 
-class StudioViewModel(application: Application) : AndroidViewModel(application) {
+class StudioViewModel(
+    private val application: Application,
+    private val cloudRepository: CloudProjectRepository,
+    private val userDisplayName: String?
+) : ViewModel() {
 
     private val aiRepository = CaptionAiRepository()
-    private val projectRepository = ProjectRepository(application)
     private val videoExporter = VideoExporter(application)
 
-    private val _uiState = MutableStateFlow(StudioUiState())
+    private val _uiState = MutableStateFlow(StudioUiState(userDisplayName = userDisplayName))
     val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
 
     private var saveJob: Job? = null
+    private var prefsJob: Job? = null
     private var transcriptionJob: Job? = null
+    private var observerJobs: MutableList<Job> = mutableListOf()
 
     init {
-        viewModelScope.launch {
-            projectRepository.recentProjects.collect { projects ->
-                _uiState.update { it.copy(recentProjects = projects) }
-            }
+        startCloudObservers()
+    }
+
+    private fun startCloudObservers() {
+        observerJobs.forEach { it.cancel() }
+        observerJobs.clear()
+
+        observerJobs += viewModelScope.launch {
+            cloudRepository.observeProjects()
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    _uiState.update {
+                        it.copy(
+                            cloudErrorMessage = rootError.message
+                                ?: "Failed to sync cloud projects."
+                        )
+                    }
+                }
+                .collect { projects ->
+                    _uiState.update {
+                        it.copy(
+                            recentProjects = projects,
+                            cloudErrorMessage = null
+                        )
+                    }
+                }
         }
+
+        observerJobs += viewModelScope.launch {
+            cloudRepository.observePreferences()
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(TAG, "Failed to observe user preferences", firestoreError ?: error)
+                }
+                .collect { prefs ->
+                    if (prefs != null && _uiState.value.screen == StudioScreen.HOME) {
+                        val lang = enumValues<CaptionLanguage>()
+                            .firstOrNull { it.name == prefs.preferredLanguage }
+                            ?: CaptionLanguage.HINGLISH
+                        val template = CaptionTemplates.byId(prefs.defaultTemplateId)
+                        _uiState.update {
+                            it.copy(
+                                selectedLanguage = lang,
+                                style = template.style
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun prepareForSignOut() {
+        saveJob?.cancel()
+        prefsJob?.cancel()
+        transcriptionJob?.cancel()
+        videoExporter.cancel()
+        observerJobs.forEach { it.cancel() }
+        observerJobs.clear()
     }
 
     fun selectLanguage(language: CaptionLanguage) {
         _uiState.update { it.copy(selectedLanguage = language) }
         scheduleSave()
+        schedulePreferencesSave()
     }
 
     fun selectTab(tab: EditorTab) {
@@ -75,16 +144,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             try {
-                val app = getApplication<Application>()
-                val cachedFile = AudioExtractor.copyVideoToCache(app, uri)
+                val cachedFile = AudioExtractor.copyVideoToCache(application, uri)
                 val cachedUri = Uri.fromFile(cachedFile)
-                val rawMeta = AudioExtractor.readVideoMetadata(app, cachedUri)
-                val originalMeta = AudioExtractor.readVideoMetadata(app, uri)
+                val rawMeta = AudioExtractor.readVideoMetadata(application, cachedUri)
+                val originalMeta = AudioExtractor.readVideoMetadata(application, uri)
                 val metadata = rawMeta.copy(
                     displayName = originalMeta.displayName.ifBlank { rawMeta.displayName },
                     fileSizeBytes = if (originalMeta.fileSizeBytes > 0) originalMeta.fileSizeBytes else cachedFile.length()
                 )
-                val waveform = AudioExtractor.sampleWaveform(app, cachedUri)
+                val waveform = AudioExtractor.sampleWaveform(application, cachedUri)
                 val newProjectId = UUID.randomUUID().toString()
 
                 _uiState.update {
@@ -120,6 +188,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openProject(summary: SavedProjectSummary) {
+        if (summary.videoUri.isBlank()) {
+            _uiState.update {
+                it.copy(userMessage = "Video file is stored locally on the original device. Import it to edit captions.")
+            }
+            return
+        }
         val uri = Uri.parse(summary.videoUri)
         if (uri.scheme == "file" && !File(uri.path.orEmpty()).exists()) {
             _uiState.update {
@@ -128,7 +202,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         viewModelScope.launch {
-            val waveform = AudioExtractor.sampleWaveform(getApplication(), uri)
+            val waveform = AudioExtractor.sampleWaveform(application, uri)
             _uiState.update {
                 it.copy(
                     screen = StudioScreen.EDITOR,
@@ -154,7 +228,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
-            projectRepository.deleteProject(projectId)
+            cloudRepository.deleteProject(projectId)
+                .onSuccess {
+                    _uiState.update { it.copy(userMessage = "Project deleted from cloud.") }
+                }
+                .onFailure { e ->
+                    _uiState.update {
+                        it.copy(userMessage = e.localizedMessage ?: "Could not delete project.")
+                    }
+                }
         }
     }
 
@@ -182,7 +264,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             try {
                 val result = aiRepository.transcribeVideo(
-                    context = getApplication(),
+                    context = application,
                     videoUri = videoUri,
                     durationMs = meta.durationMs,
                     language = language,
@@ -221,10 +303,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
-    }
-
-    fun dismissTranscriptionError() {
-        _uiState.update { it.copy(transcriptionState = TranscriptionState.Idle) }
     }
 
     fun updatePlaybackPosition(positionMs: Long) {
@@ -376,6 +454,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun applyTemplate(template: CaptionTemplate) {
         _uiState.update { it.copy(style = template.style) }
         scheduleSave()
+        schedulePreferencesSave()
     }
 
     fun updateStyle(transform: (CaptionStyle) -> CaptionStyle) {
@@ -458,7 +537,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             try {
                 val galleryUri = VideoExporter.saveVideoToGallery(
-                    context = getApplication(),
+                    context = application,
                     sourceFile = File(ready.cachePath),
                     displayTitle = meta.displayName
                 )
@@ -489,13 +568,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val meta = state.videoMetadata ?: return
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
-            delay(450L)
-            projectRepository.saveProject(
+            delay(550L)
+            cloudRepository.saveProject(
                 id = projectId,
                 metadata = meta,
                 language = state.selectedLanguage,
                 segments = state.segments,
                 style = state.style
+            ).onFailure { e ->
+                _uiState.update {
+                    it.copy(userMessage = e.localizedMessage ?: "Failed to sync project changes.")
+                }
+            }
+        }
+    }
+
+    private fun schedulePreferencesSave() {
+        val state = _uiState.value
+        prefsJob?.cancel()
+        prefsJob = viewModelScope.launch {
+            delay(300L)
+            cloudRepository.savePreferences(
+                preferredLanguage = state.selectedLanguage,
+                defaultTemplateId = state.style.templateId,
+                displayName = state.userDisplayName
             )
         }
     }

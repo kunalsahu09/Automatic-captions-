@@ -24,8 +24,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MovieFilter
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -77,11 +79,14 @@ fun HomeScreen(
     selectedTemplateId: String,
     recentProjects: List<SavedProjectSummary>,
     transcriptionState: TranscriptionState,
+    userDisplayName: String?,
+    cloudErrorMessage: String?,
     onSelectLanguage: (CaptionLanguage) -> Unit,
     onSelectTemplate: (CaptionTemplate) -> Unit,
     onImportVideoClick: () -> Unit,
     onOpenProject: (SavedProjectSummary) -> Unit,
     onDeleteProject: (String) -> Unit,
+    onSignOutClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isImporting = transcriptionState is TranscriptionState.Processing
@@ -138,17 +143,64 @@ fun HomeScreen(
                         }
                     }
 
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(AccentMint.copy(alpha = 0.14f))
+                                .border(1.dp, AccentMint.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = AccentMint,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = userDisplayName?.substringBefore(" ")?.take(10) ?: "Synced",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AccentMint
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onSignOutClick,
+                            modifier = Modifier.testTag("sign_out_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = "Sign out",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!cloudErrorMessage.isNullOrBlank()) {
+                item {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(ElectricViolet.copy(alpha = 0.16f))
-                            .border(1.dp, ElectricViolet.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AccentRose.copy(alpha = 0.12f))
+                            .border(1.dp, AccentRose.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(12.dp)
                     ) {
                         Text(
-                            text = "HI + EN AI",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFDDD6FE)
+                            text = cloudErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFECDD3)
                         )
                     }
                 }

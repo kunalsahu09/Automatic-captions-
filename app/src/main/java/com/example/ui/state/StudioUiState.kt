@@ -58,5 +58,7 @@ data class StudioUiState(
     val exportState: ExportState = ExportState.Idle,
     val showExportSheet: Boolean = false,
     val recentProjects: List<SavedProjectSummary> = emptyList(),
+    val userDisplayName: String? = null,
+    val cloudErrorMessage: String? = null,
     val userMessage: String? = null
 )

@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLanguage(lang) {
+      return lang is string && lang in ['HINGLISH', 'HINDI', 'ENGLISH'];
+    }
+
+    function isValidUserPreferences(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             isValidLanguage(data.preferredLanguage) &&
+             data.defaultTemplateId is string &&
+             data.defaultTemplateId.size() >= 1 &&
+             data.defaultTemplateId.size() <= 64 &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidCaptionStyle(style) {
+      return style is map &&
+             style.keys().hasAll([
+               'templateId', 'fontId', 'fontSizeSp',
+               'textColorArgb', 'highlightColorArgb', 'highlightBoxColorArgb',
+               'backgroundColorArgb', 'outlineColorArgb',
+               'outlineEnabled', 'outlineWidthPx', 'shadowEnabled',
+               'bold', 'italic', 'uppercase',
+               'position', 'wordByWordHighlight', 'animation'
+             ]) &&
+             style.keys().hasOnly([
+               'templateId', 'fontId', 'fontSizeSp',
+               'textColorArgb', 'highlightColorArgb', 'highlightBoxColorArgb',
+               'backgroundColorArgb', 'outlineColorArgb',
+               'outlineEnabled', 'outlineWidthPx', 'shadowEnabled',
+               'bold', 'italic', 'uppercase',
+               'position', 'wordByWordHighlight', 'animation'
+             ]) &&
+             style.templateId is string && style.templateId.size() <= 64 &&
+             style.fontId is string && style.fontId.size() <= 64 &&
+             (style.fontSizeSp is int || style.fontSizeSp is float) &&
+             style.fontSizeSp >= 8 && style.fontSizeSp <= 80 &&
+             style.textColorArgb is int &&
+             style.highlightColorArgb is int &&
+             style.highlightBoxColorArgb is int &&
+             style.backgroundColorArgb is int &&
+             style.outlineColorArgb is int &&
+             style.outlineEnabled is bool &&
+             (style.outlineWidthPx is int || style.outlineWidthPx is float) &&
+             style.outlineWidthPx >= 0 && style.outlineWidthPx <= 24 &&
+             style.shadowEnabled is bool &&
+             style.bold is bool &&
+             style.italic is bool &&
+             style.uppercase is bool &&
+             style.position is string && style.position in ['TOP', 'CENTER', 'BOTTOM'] &&
+             style.wordByWordHighlight is bool &&
+             style.animation is string && style.animation in ['NONE', 'POP', 'SLIDE_UP', 'FADE', 'BOUNCE'];
+    }
+
+    function isValidCaptionProject(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.durationMs is int &&
+             data.durationMs >= 0 &&
+             data.durationMs <= 86400000 &&
+             data.width is int &&
+             data.width >= 1 &&
+             data.width <= 10000 &&
+             data.height is int &&
+             data.height >= 1 &&
+             data.height <= 10000 &&
+             data.rotationDegrees is int &&
+             data.rotationDegrees >= 0 &&
+             data.rotationDegrees <= 360 &&
+             isValidLanguage(data.language) &&
+             data.segmentCount is int &&
+             data.segmentCount >= 0 &&
+             data.segmentCount <= 400 &&
+             data.captions is list &&
+             data.captions.size() <= 400 &&
+             (data.captions.size() == 0 || data.captions[0] is map) &&
+             isValidCaptionStyle(data.style) &&
+             (!('localVideoUri' in data) || (data.localVideoUri is string && data.localVideoUri.size() <= 1000)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Private user studio preferences
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'preferredLanguage', 'defaultTemplateId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'preferredLanguage', 'defaultTemplateId', 'createdAt', 'updatedAt']) &&
+                       isValidUserPreferences(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidUserPreferences(incoming()) &&
+                       isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'defaultTemplateId', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User's private synced video caption projects
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'durationMs', 'width', 'height', 'rotationDegrees',
+                           'language', 'segmentCount', 'captions', 'style', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'durationMs', 'width', 'height', 'rotationDegrees',
+                           'language', 'segmentCount', 'captions', 'style', 'localVideoUri',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCaptionProject(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidCaptionProject(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(projectId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'durationMs', 'width', 'height', 'rotationDegrees',
+                           'language', 'segmentCount', 'captions', 'style', 'localVideoUri',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(projectId);
+      }
+    }
+  }
+}
